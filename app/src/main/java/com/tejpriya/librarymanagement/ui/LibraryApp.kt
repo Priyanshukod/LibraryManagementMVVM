@@ -1,8 +1,9 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
-package com.example.librarymanagement.ui
+package com.tejpriya.librarymanagement.ui
 
 import androidx.compose.material3.ExperimentalMaterial3Api
 import android.net.Uri
+import android.util.Patterns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -20,27 +21,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
-import com.example.librarymanagement.data.*
-import com.example.librarymanagement.viewmodel.*
+import com.tejpriya.librarymanagement.data.*
+import com.tejpriya.librarymanagement.viewmodel.*
 import kotlinx.coroutines.launch
 
 private val Blue = Color(0xFF1258D8)
-private val factory = AppViewModelFactory(InMemoryLibraryRepository())
+private val libraryRepository = FirestoreLibraryRepository()
+private val authRepository = FirebaseAuthRepository()
+private val factory = AppViewModelFactory(libraryRepository, authRepository)
 
 private object Routes {
     const val ROLE = "role"
+    const val LOGIN = "login"
     const val REGISTER = "register"
     const val REGISTER_SUCCESS = "register_success"
     const val STUDENT_HOME = "student_home"
     const val ADMIN_LOGIN = "admin_login"
+    const val ADMIN_REGISTER = "admin_register"
     const val USERS = "users"
     const val USER_DETAILS = "user_details"
     const val EDIT_USER = "edit_user"
@@ -49,11 +55,43 @@ private object Routes {
 @Composable
 fun LibraryApp() {
     val nav = rememberNavController()
+    val authVm: AuthViewModel = viewModel(factory = factory)
+    val user by authVm.user.collectAsState()
+
+    LaunchedEffect(user) {
+        if (user != null) {
+            val admin = libraryRepository.getAdmin(user?.uid ?: "")
+            if (admin != null) {
+                nav.navigate(Routes.USERS) {
+                    popUpTo(Routes.ROLE) { inclusive = true }
+                }
+            } else {
+                // If not admin, check if student profile exists
+                val student = libraryRepository.getStudent(user?.uid ?: "")
+                if (student != null) {
+                    nav.navigate(Routes.STUDENT_HOME) {
+                        popUpTo(Routes.ROLE) { inclusive = true }
+                    }
+                }
+            }
+        }
+    }
+
     NavHost(navController = nav, startDestination = Routes.ROLE) {
         composable(Routes.ROLE) {
             RoleScreen(
-                onStudent = { nav.navigate(Routes.REGISTER) },
+                onStudent = { nav.navigate(Routes.LOGIN) },
                 onAdmin = { nav.navigate(Routes.ADMIN_LOGIN) }
+            )
+        }
+        composable(Routes.LOGIN) {
+            LoginScreen(
+                vm = authVm,
+                onSignUp = { nav.navigate(Routes.REGISTER) },
+                onLoginSuccess = { 
+                    // Redirect will be handled by LaunchedEffect above
+                },
+                onBack = { nav.popBackStack() }
             )
         }
         composable(Routes.REGISTER) {
@@ -67,19 +105,50 @@ fun LibraryApp() {
                 nav.navigate(Routes.STUDENT_HOME) { popUpTo(Routes.ROLE) { inclusive = true } }
             }
         }
+
+        composable(Routes.LOGIN) {
+            LoginScreen(
+                vm = authVm,
+                onSignUp = { nav.navigate(Routes.REGISTER) },
+                onLoginSuccess = {
+                    // FIXED: Now correctly navigates to Student Home
+                    nav.navigate(Routes.STUDENT_HOME) {
+                        popUpTo(Routes.ROLE) { inclusive = true }
+                    }
+                },
+                onBack = { nav.popBackStack() }
+            )
+        }
+
         composable(Routes.STUDENT_HOME) {
-            val vm: PlannerViewModel = viewModel(factory = factory)
-            StudentHomeScreen(vm)
+            val studentVm: StudentViewModel = viewModel(factory = factory)
+            val plannerVm: PlannerViewModel = viewModel(factory = factory)
+            StudentHomeScreen(studentVm, plannerVm, authVm, onSignOut = {
+                nav.navigate(Routes.ROLE) { popUpTo(0) }
+            })
         }
         composable(Routes.ADMIN_LOGIN) {
             val vm: AdminViewModel = viewModel(factory = factory)
-            AdminLoginScreen(vm, onBack = { nav.popBackStack() }) {
-                nav.navigate(Routes.USERS) { popUpTo(Routes.ADMIN_LOGIN) { inclusive = true } }
+            AdminLoginScreen(
+                vm = vm,
+                onBack = { nav.popBackStack() },
+                onSignUp = { nav.navigate(Routes.ADMIN_REGISTER) },
+                onSuccess = {
+                    nav.navigate(Routes.USERS) { popUpTo(Routes.ADMIN_LOGIN) { inclusive = true } }
+                }
+            )
+        }
+        composable(Routes.ADMIN_REGISTER) {
+            val vm: AdminViewModel = viewModel(factory = factory)
+            AdminRegisterScreen(vm, onBack = { nav.popBackStack() }) {
+                nav.navigate(Routes.USERS) { popUpTo(Routes.ROLE) { inclusive = true } }
             }
         }
         composable(Routes.USERS) {
             val vm: AdminViewModel = viewModel(factory = factory)
-            UsersScreen(vm, onBack = { nav.navigate(Routes.ROLE) { popUpTo(0) } }) { id ->
+            UsersScreen(vm, authVm, onBack = { nav.navigate(Routes.ROLE) { popUpTo(0) } }, onSignOut = {
+                nav.navigate(Routes.ROLE) { popUpTo(0) }
+            }) { id ->
                 nav.navigate("${Routes.USER_DETAILS}/$id")
             }
         }
@@ -145,14 +214,20 @@ private fun RoleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, ti
 private fun RegisterScreen(vm: StudentViewModel, onBack: () -> Unit, onSuccess: () -> Unit) {
     val name by vm.name.collectAsState()
     val email by vm.email.collectAsState()
+    val password by vm.password.collectAsState()
     val phone by vm.phone.collectAsState()
     val age by vm.age.collectAsState()
     val seat by vm.seat.collectAsState()
+    val libCode by vm.libraryCode.collectAsState()
+    val libraries by vm.libraries.collectAsState()
     val imageUri by vm.imageUri.collectAsState()
     val loading by vm.loading.collectAsState()
     val error by vm.error.collectAsState()
     val registered by vm.registered.collectAsState()
 
+    var expanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { vm.loadLibraries() }
     LaunchedEffect(registered) { if (registered != null) onSuccess() }
 
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -166,9 +241,48 @@ private fun RegisterScreen(vm: StudentViewModel, onBack: () -> Unit, onSuccess: 
             item {
                 Spacer(Modifier.height(8.dp))
                 Field("Full Name", name) { vm.name.value = it }
-                Field("Email ID", email) { vm.email.value = it }
-                Field("Phone Number", phone) { vm.phone.value = it }
-                Field("Age", age) { vm.age.value = it }
+                Field("Email ID", email, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)) { vm.email.value = it }
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { vm.password.value = it },
+                    label = { Text("Create Password") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation()
+                )
+                Field("Phone Number", phone, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)) { vm.phone.value = it }
+                Field("Age", age, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) { vm.age.value = it }
+                
+                // Library Dropdown
+                ExposedDropdownMenuBox(
+                    expanded = expanded,
+                    onExpandedChange = { expanded = !expanded }
+                ) {
+                    val selectedLibrary = libraries.find { it.libraryId == libCode }
+                    OutlinedTextField(
+                        value = if (selectedLibrary != null) "${selectedLibrary.libraryName} (${selectedLibrary.libraryId})" else "Select Library",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Select Library") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false }
+                    ) {
+                        libraries.forEach { lib ->
+                            DropdownMenuItem(
+                                text = { Text("${lib.libraryName} (${lib.libraryId})") },
+                                onClick = {
+                                    vm.libraryCode.value = lib.libraryId
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
                 Field("Seat Number", seat) { vm.seat.value = it }
                 Spacer(Modifier.height(4.dp))
                 Text("Profile Image", fontWeight = FontWeight.SemiBold)
@@ -196,8 +310,20 @@ private fun RegisterScreen(vm: StudentViewModel, onBack: () -> Unit, onSuccess: 
 }
 
 @Composable
-private fun Field(label: String, value: String, onValueChange: (String) -> Unit) {
-    OutlinedTextField(value, onValueChange, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+private fun Field(
+    label: String,
+    value: String,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    onValueChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value,
+        onValueChange,
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        keyboardOptions = keyboardOptions
+    )
 }
 
 @Composable
@@ -214,17 +340,40 @@ private fun SuccessScreen(title: String, message: String, onContinue: () -> Unit
 }
 
 @Composable
-private fun StudentHomeScreen(vm: PlannerViewModel) {
-    val tasks by vm.tasks.collectAsState()
-    LaunchedEffect(Unit) { vm.load() }
+private fun StudentHomeScreen(studentVm: StudentViewModel, plannerVm: PlannerViewModel, authVm: AuthViewModel, onSignOut: () -> Unit) {
+    val tasks by plannerVm.tasks.collectAsState()
+    val user by authVm.user.collectAsState()
+    val profile by studentVm.studentProfile.collectAsState()
+    
+    LaunchedEffect(user) {
+        user?.uid?.let { studentVm.loadProfile(it) }
+    }
+    
+    LaunchedEffect(profile) {
+        profile?.libraryId?.let { plannerVm.load(it) }
+    }
+    
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Library Dashboard") }, navigationIcon = { Icon(Icons.Default.Menu, null, Modifier.padding(start = 16.dp)) }) },
+        topBar = { 
+            TopAppBar(
+                title = { Text("Library Dashboard") }, 
+                navigationIcon = { Icon(Icons.Default.Menu, null, Modifier.padding(start = 16.dp)) },
+                actions = {
+                    IconButton(onClick = { 
+                        authVm.signOut()
+                        onSignOut()
+                    }) {
+                        Icon(Icons.Default.Logout, "Sign Out")
+                    }
+                }
+            ) 
+        },
         bottomBar = { NavigationBar { NavigationBarItem(true, {}, { Icon(Icons.Default.Home, null) }, label = { Text("Home") }); NavigationBarItem(false, {}, { Icon(Icons.Default.MenuBook, null) }, label = { Text("Books") }); NavigationBarItem(false, {}, { Icon(Icons.Default.CalendarMonth, null) }, label = { Text("Planner") }); NavigationBarItem(false, {}, { Icon(Icons.Default.Person, null) }, label = { Text("Profile") }) } }
     ) { pad ->
         LazyColumn(Modifier.fillMaxSize().padding(pad).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
-                Text("Hello, Student 👋", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Let's plan your studies today!", color = Color.Gray)
+                Text("Hello, ${profile?.name ?: user?.email?.substringBefore("@") ?: "Student"} 👋", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Library: ${profile?.libraryId ?: "Default"}", color = Color.Gray)
             }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFF3F7FF)), modifier = Modifier.fillMaxWidth()) {
@@ -273,7 +422,7 @@ private fun DashboardTile(title: String, icon: androidx.compose.ui.graphics.vect
 }
 
 @Composable
-private fun AdminLoginScreen(vm: AdminViewModel, onBack: () -> Unit, onSuccess: () -> Unit) {
+private fun AdminLoginScreen(vm: AdminViewModel, onBack: () -> Unit, onSignUp: () -> Unit, onSuccess: () -> Unit) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val loading by vm.loading.collectAsState()
@@ -282,7 +431,7 @@ private fun AdminLoginScreen(vm: AdminViewModel, onBack: () -> Unit, onSuccess: 
         Column(Modifier.fillMaxSize().padding(pad).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(Icons.Default.AccountCircle, null, Modifier.size(90.dp), tint = Blue)
             Spacer(Modifier.height(20.dp))
-            Field("Email ID", email) { email = it }
+            Field("Email ID", email, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)) { email = it }
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
             if (error != null) { Spacer(Modifier.height(8.dp)); Text(error.orEmpty(), color = MaterialTheme.colorScheme.error) }
@@ -290,24 +439,75 @@ private fun AdminLoginScreen(vm: AdminViewModel, onBack: () -> Unit, onSuccess: 
             Button(onClick = { vm.login(email, password, onSuccess) }, enabled = !loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White) else Text("Login")
             }
-            Spacer(Modifier.height(10.dp))
-            Text("Demo: admin@library.com / admin123", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            Spacer(Modifier.height(16.dp))
+            TextButton(onClick = onSignUp) { Text("New Admin? Create Library Account") }
         }
     }
 }
 
 @Composable
-private fun UsersScreen(vm: AdminViewModel, onBack: () -> Unit, onUser: (String) -> Unit) {
+private fun AdminRegisterScreen(vm: AdminViewModel, onBack: () -> Unit, onSuccess: () -> Unit) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var libName by remember { mutableStateOf("") }
+    var libId by remember { mutableStateOf("") }
+    val loading by vm.loading.collectAsState()
+    val error by vm.error.collectAsState()
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Admin Registration") }, navigationIcon = { IconButton(onBack) { Icon(Icons.Default.ArrowBack, null) } }) }) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(Icons.Default.AdminPanelSettings, null, Modifier.size(80.dp), tint = Blue)
+            Spacer(Modifier.height(16.dp))
+            Field("Library Name", libName) { libName = it }
+            Spacer(Modifier.height(8.dp))
+            Field("Library Unique Code", libId) { libId = it }
+            Spacer(Modifier.height(8.dp))
+            Field("Email ID", email, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)) { email = it }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(password, { password = it }, label = { Text("Create Password") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+            
+            if (error != null) {
+                Spacer(Modifier.height(8.dp));
+                Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+            }
+
+            Spacer(Modifier.height(22.dp))
+            Button(onClick = { vm.register(email, password, libName, libId, onSuccess) },
+                enabled = !loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White) else Text("Register Admin")
+            }
+        }
+    }
+}
+
+@Composable
+private fun UsersScreen(vm: AdminViewModel, authVm: AuthViewModel, onBack: () -> Unit, onSignOut: () -> Unit, onUser: (String) -> Unit) {
     val students by vm.students.collectAsState()
     val query by vm.query.collectAsState()
+    val admin by vm.adminProfile.collectAsState()
+    
     LaunchedEffect(Unit) { vm.loadStudents() }
+    
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Users") }, navigationIcon = { IconButton(onBack) { Icon(Icons.Default.Menu, null) } }, actions = { IconButton({}) { Icon(Icons.Default.Add, null) } }) }
+        topBar = { 
+            TopAppBar(
+                title = { Text(admin?.libraryName ?: "Users") }, 
+                navigationIcon = { IconButton(onBack) { Icon(Icons.Default.Menu, null) } }, 
+                actions = { 
+                    IconButton(onClick = { 
+                        authVm.signOut()
+                        onSignOut()
+                    }) { 
+                        Icon(Icons.Default.Logout, "Sign Out") 
+                    } 
+                }
+            ) 
+        }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).padding(16.dp)) {
             OutlinedTextField(query, vm::search, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search by name, phone, email or seat no.") }, leadingIcon = { Icon(Icons.Default.Search, null) })
             Spacer(Modifier.height(10.dp))
-            Text("${students.size} user(s) found", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            Text("${students.size} user(s) found in ${admin?.libraryName}", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(6.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(students) { student ->
@@ -403,15 +603,48 @@ private fun EditUserScreen(vm: AdminViewModel, id: String, onBack: () -> Unit, o
             student?.let { s ->
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Avatar(s.name) }
                 Field("Full Name", name) { name = it }
-                Field("Email ID", email) { email = it }
-                Field("Phone Number", phone) { phone = it }
-                Field("Age", age) { age = it }
+                Field("Email ID", email, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)) { email = it }
+                Field("Phone Number", phone, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)) { phone = it }
+                Field("Age", age, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) { age = it }
                 Field("Seat Number", seat) { seat = it }
                 if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.weight(1f))
                 Button(
                     onClick = {
-                        val updated = s.copy(name = name, email = email, phone = phone, age = age.toIntOrNull() ?: s.age, seatNumber = seat)
+                        val trimmedName = name.trim()
+                        val trimmedEmail = email.trim()
+                        val trimmedPhone = phone.trim()
+                        val ageInt = age.toIntOrNull()
+                        val trimmedSeat = seat.trim()
+
+                        if (trimmedName.isEmpty() || trimmedEmail.isEmpty() || trimmedPhone.isEmpty() || ageInt == null || trimmedSeat.isEmpty()) {
+                            error = "Please fill all required fields."
+                            return@Button
+                        }
+                        if (trimmedName.length < 3) {
+                            error = "Name must be at least 3 characters long."
+                            return@Button
+                        }
+                        if (!Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches()) {
+                            error = "Please enter a valid email address."
+                            return@Button
+                        }
+                        if (trimmedPhone.length != 10) {
+                            error = "Phone number must be 10 digits."
+                            return@Button
+                        }
+                        if (ageInt <= 0) {
+                            error = "Please enter a valid age."
+                            return@Button
+                        }
+
+                        val updated = s.copy(
+                            name = trimmedName,
+                            email = trimmedEmail,
+                            phone = trimmedPhone,
+                            age = ageInt,
+                            seatNumber = trimmedSeat
+                        )
                         scope.launch {
                             saving = true
                             vm.updateStudent(updated).onSuccess { onSaved() }.onFailure { error = it.message }
@@ -422,6 +655,34 @@ private fun EditUserScreen(vm: AdminViewModel, id: String, onBack: () -> Unit, o
                     modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) { if (saving) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White) else Text("Update") }
             } ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
+    }
+}
+
+@Composable
+private fun LoginScreen(vm: AuthViewModel, onSignUp: () -> Unit, onLoginSuccess: () -> Unit, onBack: () -> Unit) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val loading by vm.loading.collectAsState()
+    val error by vm.error.collectAsState()
+    val user by vm.user.collectAsState()
+
+    LaunchedEffect(user) { if (user != null) onLoginSuccess() }
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Login") }, navigationIcon = { IconButton(onBack) { Icon(Icons.Default.ArrowBack, null) } }) }) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(Icons.Default.Lock, null, Modifier.size(90.dp), tint = Blue)
+            Spacer(Modifier.height(20.dp))
+            Field("Email ID", email, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)) { email = it }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
+            if (error != null) { Spacer(Modifier.height(8.dp)); Text(error.orEmpty(), color = MaterialTheme.colorScheme.error) }
+            Spacer(Modifier.height(22.dp))
+            Button(onClick = { vm.signIn(email, password) }, enabled = !loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White) else Text("Login")
+            }
+            Spacer(Modifier.height(16.dp))
+            TextButton(onClick = onSignUp) { Text("Don't have an account? Sign Up") }
         }
     }
 }

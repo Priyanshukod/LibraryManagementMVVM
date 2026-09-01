@@ -76,4 +76,4 @@ The ViewModels and UI do not need to know whether the data comes from memory, RE
 Open the unzipped folder in Android Studio and let Gradle sync. Use JDK 17.
 
 Package:
-`com.example.librarymanagement`
+`com.tejpriya.librarymanagement`

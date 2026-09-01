@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "295174856365",
+    "project_id": "librarymanagementmvvm",
+    "storage_bucket": "librarymanagementmvvm.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:295174856365:android:f508fbc570e29f8cf7b024",
+        "android_client_info": {
+          "package_name": "com.tejpriya.librarymanagement"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyADHXqY8eMidWXYbDkUYRUr621omAOPLwg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

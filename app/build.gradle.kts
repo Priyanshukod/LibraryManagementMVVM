@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.gms.google-services")
 }
 
 kotlin {
@@ -9,11 +10,11 @@ kotlin {
 }
 
 android {
-    namespace = "com.example.librarymanagement"
+    namespace = "com.tejpriya.librarymanagement"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.librarymanagement"
+        applicationId = "com.tejpriya.librarymanagement"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
@@ -45,5 +46,13 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("com.google.firebase:firebase-auth:24.2.0")
+    implementation("com.google.firebase:firebase-firestore:25.1.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("io.mockk:mockk:1.13.13")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("app.cash.turbine:turbine:1.1.0")
 }
