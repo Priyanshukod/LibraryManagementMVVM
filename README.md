@@ -1,4 +1,4 @@
-# 📚Library Management Android App — MVVM
+# 📚Library Management with Study Tracker Android App — MVVM
 
 A starter Android project built with **Kotlin + Jetpack Compose + MVVM + Navigation Compose**📑.
 
@@ -77,3 +77,7 @@ Open the unzipped folder in Android Studio and let Gradle sync. Use JDK 17.
 
 Package:
 `com.tejpriya.librarymanagement`
+
+## Play Store link of the application
+
+'https://play.google.com/store/apps/details?id=com.tejpriya.librarymanagement&pcampaignid=web_share'
