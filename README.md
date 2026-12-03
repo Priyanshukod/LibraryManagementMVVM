@@ -1,6 +1,6 @@
-# Library Management Android App — MVVM
+# 📚Library Management Android App — MVVM
 
-A starter Android project built with **Kotlin + Jetpack Compose + MVVM + Navigation Compose**.
+A starter Android project built with **Kotlin + Jetpack Compose + MVVM + Navigation Compose**📑.
 
 ## Included flows
 
@@ -8,10 +8,10 @@ A starter Android project built with **Kotlin + Jetpack Compose + MVVM + Navigat
 1. Role selection
 2. Student registration
 3. Name, email, phone, age, seat number
-4. Gallery image selection
+4. Gallery image selection    // In Progress
 5. Registration validation
 6. Registration success
-7. Student dashboard
+7. Student dashboard          // In Progress
 8. Basic study planner/task list
 
 ### Admin
